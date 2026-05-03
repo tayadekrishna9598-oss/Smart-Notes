@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Smart Notes</title>
+  <link rel="stylesheet" href="smart-notes.css" />
+</head>
+<body>
+
+<div class="container">
+
+  <!-- ── Top header row ── -->
+  <div class="header-row">
+    <div class="header-spacer"></div>
+    <div class="header-center">
+      <h1>📝 Smart Notes</h1>
+      <p class="subtitle">Cloud-saved notes with auto-tags</p>
+    </div>
+    <div class="header-actions">
+      <button class="theme-toggle" id="themeToggle" onclick="toggleTheme()" title="Toggle dark mode">
+        <span id="themeIcon">🌙</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- ── Input area ── -->
+  <div class="input-box">
+
+    <!-- Color picker for new note -->
+    <div class="color-picker-row">
+      <span class="cp-label">Note color</span>
+      <div class="color-dots" id="newNoteColorPicker">
+        <span class="color-dot dot-default active" data-color="default" onclick="selectNewColor(this)" title="Default"></span>
+        <span class="color-dot dot-yellow"         data-color="yellow"  onclick="selectNewColor(this)" title="Yellow"></span>
+        <span class="color-dot dot-green"          data-color="green"   onclick="selectNewColor(this)" title="Green"></span>
+        <span class="color-dot dot-blue"           data-color="blue"    onclick="selectNewColor(this)" title="Blue"></span>
+        <span class="color-dot dot-pink"           data-color="pink"    onclick="selectNewColor(this)" title="Pink"></span>
+        <span class="color-dot dot-purple"         data-color="purple"  onclick="selectNewColor(this)" title="Purple"></span>
+      </div>
+    </div>
+
+    <textarea id="noteInput"
+              placeholder="Write your note here…"
+              oninput="updateCharCount()"></textarea>
+
+    <div class="input-footer">
+      <span class="hint-text">Keep it concise — great notes are clear notes.</span>
+      <span class="char-counter" id="charCount">0 / 300</span>
+    </div>
+
+    <button class="save-btn" onclick="saveNote()">💾 Save Note</button>
+  </div>
+
+  <!-- ── Status message ── -->
+  <p id="status"></p>
+
+  <!-- ── Search bar ── -->
+  <div class="search-bar">
+    <span class="search-icon">🔍</span>
+    <input type="text" id="searchInput"
+           placeholder="Search notes by keyword or tag…"
+           oninput="filterNotes()" />
+    <span id="searchClear" class="search-clear" onclick="clearSearch()" style="display:none;">✕</span>
+  </div>
+
+  <!-- ── Notes list heading ── -->
+  <h2>Your Notes</h2>
+
+  <!-- ── Stats bar ── -->
+  <div class="notes-stats" id="notesStats" style="display:none;">
+    <span>📂 <strong id="noteCount">0</strong> notes</span>
+    <div class="stats-divider"></div>
+    <span>📌 <strong id="pinnedCount">0</strong> pinned</span>
+    <div class="stats-divider"></div>
+    <span>🏷️ Auto-tagged &amp; cloud-synced</span>
+  </div>
+
+  <!-- ── Empty state ── -->
+  <p id="empty-msg">No notes yet. Write your first one above!</p>
+
+  <!-- ── Pinned notes section ── -->
+  <div id="pinnedSection" style="display:none;">
+    <h3 class="section-label">📌 Pinned</h3>
+    <div id="pinnedList"></div>
+    <div class="section-sep"></div>
+    <h3 class="section-label">🗒️ All Notes</h3>
+  </div>
+
+  <!-- ── Regular notes ── -->
+  <div id="notesList"></div>
+
+  <!-- ── Footer ── -->
+  <footer class="app-footer">
+    Smart Notes &nbsp;·&nbsp; Powered by
+    <a href="https://firebase.google.com" target="_blank" rel="noopener">Firebase Firestore</a>
+  </footer>
+
+</div>
+
+
+<script type="module">
+
+  import { initializeApp }
+    from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+  import { getFirestore, collection, addDoc, getDocs,
+           deleteDoc, updateDoc, doc, orderBy, query }
+    from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+
+  const firebaseConfig = {
+    apiKey:            "AIzaSyCKvKMLFCy1tdGDBaUBswVGt-V3L9gL_po",
+    authDomain:        "smart-notes-app-7b000.firebaseapp.com",
+    projectId:         "smart-notes-app-7b000",
+    storageBucket:     "smart-notes-app-7b000.firebasestorage.app",
+    messagingSenderId: "628635019493",
+    appId:             "1:628635019493:web:cc9c873286b30f686c0c0c",
+    measurementId:     "G-KVHWFP40L8"
+  };
+
+  const app = initializeApp(firebaseConfig);
+  const db  = getFirestore(app);
+  const COL = "notes";
+
+
+  /* ── DARK MODE ─────────────────────────── */
+
+  window.toggleTheme = function () {
+    const html   = document.documentElement;
+    const isDark = html.getAttribute('data-theme') === 'dark';
+    const next   = isDark ? 'light' : 'dark';
+    html.setAttribute('data-theme', next);
+    document.getElementById('themeIcon').textContent = next === 'dark' ? '☀️' : '🌙';
+    localStorage.setItem('sn-theme', next);
+  };
+
+  (function applyTheme () {
+    const saved = localStorage.getItem('sn-theme') || 'light';
+    document.documentElement.setAttribute('data-theme', saved);
+    document.getElementById('themeIcon').textContent = saved === 'dark' ? '☀️' : '🌙';
+  })();
+
+
+  /* ── COLOR PICKER (new note) ───────────── */
+
+  let selectedNewColor = 'default';
+
+  window.selectNewColor = function (el) {
+    document.querySelectorAll('#newNoteColorPicker .color-dot')
+            .forEach(d => d.classList.remove('active'));
+    el.classList.add('active');
+    selectedNewColor = el.dataset.color;
+  };
+
+
+  /* ── CHARACTER COUNTER ─────────────────── */
+
+  window.updateCharCount = function () {
+    const len = document.getElementById('noteInput').value.length;
+    const el  = document.getElementById('charCount');
+    el.textContent = len + ' / 300';
+    el.className   = 'char-counter'
+      + (len > 270 ? ' over' : len > 220 ? ' warn' : '');
+  };
+
+
+  /* ── SEARCH / FILTER ───────────────────── */
+
+  window.filterNotes = function () {
+    const q = document.getElementById('searchInput').value.toLowerCase().trim();
+    document.getElementById('searchClear').style.display = q ? 'inline' : 'none';
+    document.querySelectorAll('.note-card').forEach(card => {
+      const text = card.querySelector('.note-text')?.textContent.toLowerCase() || '';
+      const tags = card.querySelector('.tags')?.textContent.toLowerCase()      || '';
+      card.style.display = (!q || text.includes(q) || tags.includes(q)) ? '' : 'none';
+    });
+  };
+
+  window.clearSearch = function () {
+    document.getElementById('searchInput').value = '';
+    document.getElementById('searchClear').style.display = 'none';
+    document.querySelectorAll('.note-card').forEach(c => c.style.display = '');
+  };
+
+
+  /* ── TAG GENERATOR ─────────────────────── */
+
+  function generateTags(text) {
+    const stop = new Set([
+      "a","an","the","is","it","in","on","at","to","of","for",
+      "and","or","but","i","my","me","we","you","he","she","they",
+      "was","are","be","been","this","that","with","as","by","from",
+      "have","has","had","do","did","not","so","if","up","can","will"
+    ]);
+    const words = text.toLowerCase()
+      .replace(/[^a-z0-9\s]/g, "")
+      .split(/\s+/)
+      .filter(w => w.length > 3 && !stop.has(w));
+    return [...new Set(words)].slice(0, 3);
+  }
+
+
+  /* ── SAVE NOTE ─────────────────────────── */
+
+  window.saveNote = async function () {
+    const input = document.getElementById('noteInput');
+    const text  = input.value.trim();
+    if (!text) { showStatus("⚠️ Please write something first!", "var(--danger)"); return; }
+
+    const btn = document.querySelector('.save-btn');
+    btn.disabled = true;
+    showStatus("Saving…");
+
+    try {
+      await addDoc(collection(db, COL), {
+        text,
+        tags:      generateTags(text),
+        color:     selectedNewColor,
+        pinned:    false,
+        createdAt: new Date()
+      });
+
+      input.value = '';
+      updateCharCount();
+
+      document.querySelectorAll('#newNoteColorPicker .color-dot')
+              .forEach(d => d.classList.remove('active'));
+      document.querySelector('#newNoteColorPicker .dot-default')
+              .classList.add('active');
+      selectedNewColor = 'default';
+
+      showStatus("✅ Note saved!", "var(--success)");
+      await loadNotes();
+    } catch (err) {
+      console.error(err);
+      showStatus("❌ Error saving. Check your Firebase config.", "var(--danger)");
+    }
+    btn.disabled = false;
+  };
+
+
+  /* ── LOAD NOTES ────────────────────────── */
+
+  window.loadNotes = async function () {
+    const listEl   = document.getElementById('notesList');
+    const pinListEl= document.getElementById('pinnedList');
+    const emptyEl  = document.getElementById('empty-msg');
+    const pinSec   = document.getElementById('pinnedSection');
+    const statsEl  = document.getElementById('notesStats');
+
+    listEl.innerHTML    = '<p class="loading-msg">Loading…</p>';
+    pinListEl.innerHTML = '';
+
+    try {
+      const q    = query(collection(db, COL), orderBy("createdAt", "desc"));
+      const snap = await getDocs(q);
+
+      if (snap.empty) {
+        listEl.innerHTML   = '';
+        emptyEl.style.display  = 'block';
+        statsEl.style.display  = 'none';
+        pinSec.style.display   = 'none';
+        return;
+      }
+
+      emptyEl.style.display = 'none';
+      listEl.innerHTML      = '';
+
+      const pinned = [], unpinned = [];
+      snap.forEach(ds => {
+        const d = { id: ds.id, ...ds.data() };
+        (d.pinned ? pinned : unpinned).push(d);
+      });
+
+      document.getElementById('noteCount').textContent   = snap.size;
+      document.getElementById('pinnedCount').textContent = pinned.length;
+      statsEl.style.display = 'flex';
+
+      if (pinned.length) {
+        pinSec.style.display = 'block';
+        pinned.forEach(d =>
+          pinListEl.appendChild(buildCard(d.id, d.text, d.tags||[], d.color||'default', true, d.createdAt))
+        );
+      } else {
+        pinSec.style.display = 'none';
+      }
+
+      unpinned.forEach(d =>
+        listEl.appendChild(buildCard(d.id, d.text, d.tags||[], d.color||'default', false, d.createdAt))
+      );
+
+    } catch (err) {
+      console.error(err);
+      listEl.innerHTML = "<p style='color:var(--danger)'>Error loading notes. Check Firebase config.</p>";
+    }
+  };
+
+
+  /* ── BUILD CARD ────────────────────────── */
+
+  function buildCard(id, text, tags, color, pinned, createdAt) {
+    const card = document.createElement('div');
+    card.className  = `note-card color-${color}`;
+    card.dataset.id = id;
+
+    const tagsHTML = tags.length
+      ? tags.map(t => `<span class="tag">#${t}</span>`).join('')
+      : "<span class='tag'>no tags</span>";
+
+    const dotsHTML = ['default','yellow','green','blue','pink','purple']
+      .map(c =>
+        `<span class="color-dot dot-${c}${color === c ? ' active' : ''}"
+               data-color="${c}"
+               onclick="setNoteColor('${id}','${c}',this)"
+               title="${c}"></span>`
+      ).join('');
+
+    card.innerHTML = `
+      <div class="note-meta">
+        <span class="meta-dot"></span>
+        <span class="meta-date">${formatDate(createdAt)}</span>
+        <span class="meta-spacer"></span>
+        <button class="btn-pin${pinned ? ' is-pinned' : ''}"
+                onclick="pinNote('${id}',${pinned})"
+                title="${pinned ? 'Unpin' : 'Pin note'}">
+          ${pinned ? '📌' : '📍'}
+        </button>
+        <div class="card-color-dots">${dotsHTML}</div>
+      </div>
+      <p class="note-text">${escapeHTML(text)}</p>
+      <div class="note-divider"></div>
+      <div class="tags">${tagsHTML}</div>
+      <div class="note-actions">
+        <button class="btn-edit"   onclick="editNote('${id}')">✏️ Edit</button>
+        <button class="btn-delete" onclick="deleteNote('${id}')">🗑️ Delete</button>
+      </div>
+    `;
+    return card;
+  }
+
+  function escapeHTML(str) {
+    return str
+      .replace(/&/g,"&amp;").replace(/</g,"&lt;")
+      .replace(/>/g,"&gt;").replace(/`/g,"&#96;");
+  }
+
+  function formatDate(ts) {
+    if (!ts) return '';
+    const date = ts.toDate ? ts.toDate() : new Date(ts);
+    const diff  = Date.now() - date;
+    if (diff < 60000)     return 'Just now';
+    if (diff < 3600000)   return Math.floor(diff/60000) + 'm ago';
+    if (diff < 86400000)  return 'Today, ' + date.toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'});
+    if (diff < 172800000) return 'Yesterday, ' + date.toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'});
+    return date.toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'});
+  }
+
+
+  /* ── PIN / UNPIN ───────────────────────── */
+
+  window.pinNote = async function (id, currently) {
+    try {
+      await updateDoc(doc(db, COL, id), { pinned: !currently });
+      showStatus(currently ? '📍 Note unpinned.' : '📌 Note pinned!', 'var(--text-secondary)');
+      await loadNotes();
+    } catch {
+      showStatus("❌ Could not pin note.", "var(--danger)");
+    }
+  };
+
+
+  /* ── SET COLOR ─────────────────────────── */
+
+  window.setNoteColor = async function (id, color, el) {
+    try {
+      await updateDoc(doc(db, COL, id), { color });
+      const card = el.closest('.note-card');
+      card.className = card.className.replace(/color-\w+/, `color-${color}`);
+      card.querySelectorAll('.card-color-dots .color-dot')
+          .forEach(d => d.classList.toggle('active', d.dataset.color === color));
+    } catch {
+      showStatus("❌ Could not update color.", "var(--danger)");
+    }
+  };
+
+
+  /* ── DELETE NOTE ───────────────────────── */
+
+  window.deleteNote = async function (id) {
+    if (!confirm("Delete this note?")) return;
+    const card = document.querySelector(`.note-card[data-id="${id}"]`);
+    if (card) {
+      card.style.transition = 'opacity 0.25s, transform 0.25s';
+      card.style.opacity    = '0';
+      card.style.transform  = 'scale(0.96) translateY(6px)';
+    }
+    await new Promise(r => setTimeout(r, 270));
+    try {
+      await deleteDoc(doc(db, COL, id));
+      showStatus("🗑️ Note deleted.", "var(--text-secondary)");
+      await loadNotes();
+    } catch {
+      showStatus("❌ Could not delete. Try again.", "var(--danger)");
+      await loadNotes();
+    }
+  };
+
+
+  /* ── INLINE EDIT ───────────────────────── */
+
+  window.editNote = function (id) {
+    const card = document.querySelector(`.note-card[data-id="${id}"]`);
+    if (!card || card.classList.contains('editing')) return;
+
+    const textEl  = card.querySelector('.note-text');
+    const actEl   = card.querySelector('.note-actions');
+    card.dataset.originalText = textEl.textContent;
+
+    const ta = document.createElement('textarea');
+    ta.className = 'inline-edit-area';
+    ta.value     = textEl.textContent;
+    textEl.replaceWith(ta);
+    ta.focus();
+
+    actEl.innerHTML = `
+      <button class="btn-confirm" onclick="confirmEdit('${id}')">✅ Save changes</button>
+      <button class="btn-cancel"  onclick="cancelEdit('${id}')">Cancel</button>
+    `;
+    card.classList.add('editing');
+  };
+
+  window.confirmEdit = async function (id) {
+    const card    = document.querySelector(`.note-card[data-id="${id}"]`);
+    const ta      = card?.querySelector('.inline-edit-area');
+    const newText = ta?.value.trim();
+    if (!newText) return;
+    try {
+      await updateDoc(doc(db, COL, id), { text: newText, tags: generateTags(newText) });
+      showStatus("✅ Note updated!", "var(--success)");
+      await loadNotes();
+    } catch {
+      showStatus("❌ Could not update. Try again.", "var(--danger)");
+    }
+  };
+
+  window.cancelEdit = function (id) {
+    const card = document.querySelector(`.note-card[data-id="${id}"]`);
+    if (!card) return;
+    const ta = card.querySelector('.inline-edit-area');
+    const p  = document.createElement('p');
+    p.className   = 'note-text';
+    p.textContent = card.dataset.originalText || '';
+    ta.replaceWith(p);
+    card.querySelector('.note-actions').innerHTML = `
+      <button class="btn-edit"   onclick="editNote('${id}')">✏️ Edit</button>
+      <button class="btn-delete" onclick="deleteNote('${id}')">🗑️ Delete</button>
+    `;
+    card.classList.remove('editing');
+  };
+
+
+  /* ── STATUS HELPER ─────────────────────── */
+
+  function showStatus(msg, color = "var(--text-secondary)") {
+    const el = document.getElementById('status');
+    el.textContent = msg;
+    el.style.color = color;
+    setTimeout(() => { el.textContent = ''; }, 3000);
+  }
+
+
+  /* ── INIT ──────────────────────────────── */
+  loadNotes();
+
+</script>
+</body>
+</html>
